@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import threading
 import wave
 from pathlib import Path
 
@@ -91,6 +93,27 @@ def _frames_to_wav(frames: list[bytes], sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
+BARGE_IN = threading.Event()
+
+
+def _play_interruptible(sd, data, sr):
+    """Play audio, stopping if the microphone hears sustained loud speech."""
+    limit = int(os.environ.get("JARVIS_BARGE", "1500"))
+    loud = 0
+    with sd.RawInputStream(samplerate=_SAMPLE_RATE, channels=_CHANNELS,
+                           dtype="int16", blocksize=_CHUNK) as mic:
+        sd.play(data, sr)
+        try:
+            while sd.get_stream().active:
+                raw, _ = mic.read(_CHUNK)
+                loud = loud + 1 if _rms(bytes(raw)) > limit else 0
+                if loud >= 4:
+                    BARGE_IN.set()
+                    break
+        finally:
+            sd.stop()
+
+
 def play_audio_file(path: str | Path) -> None:
     """Decode and play an audio file using its own sample rate.
 
@@ -143,8 +166,7 @@ def play_wav(audio: bytes, sample_rate: int = 24000) -> None:
         )
         sr = sample_rate
 
-    sd.play(data, sr)
-    sd.wait()
+    _play_interruptible(sd, data, sr)
 
 
 __all__ = ["play_audio_file", "play_wav", "record_until_silence"]

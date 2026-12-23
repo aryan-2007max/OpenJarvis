@@ -93,6 +93,7 @@ class FasterWhisperBackend(SpeechBackend):
                 self._model_size,
                 device=self._device,
                 compute_type=compute_type,
+                cpu_threads=4,
             )
         self._last_error = None
         return self._model
@@ -131,6 +132,7 @@ class FasterWhisperBackend(SpeechBackend):
                     kwargs["hotwords"] = hotwords
                     kwargs["vad_filter"] = True
 
+                kwargs.update(beam_size=1, vad_filter=True, condition_on_previous_text=False)
                 segments_iter, info = model.transcribe(tmp.name, **kwargs)
                 segments_list = list(segments_iter)
             finally:

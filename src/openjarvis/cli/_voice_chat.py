@@ -200,12 +200,42 @@ class VoiceSession:
 
 def read_voice_input(console: Any, session: VoiceSession) -> Optional[str] | object:
     """Accept a typed command/message, or record after an empty submission."""
-    try:
-        typed = input("You> [type, or press Enter to speak] ")
-    except (EOFError, KeyboardInterrupt):
-        return VOICE_EXIT
-    typed = typed.strip()
-    return typed if typed else record_voice(console, session)
+    import difflib
+    from types import SimpleNamespace
+
+    from openjarvis.speech.voice_io import BARGE_IN
+
+    BARGE_IN.clear()
+    awake = getattr(read_voice_input, "awake", False)
+
+    def quiet(message="", *args, **kwargs):
+        if "error" in str(message).lower():
+            console.print(message)
+
+    text = record_voice(console if awake else SimpleNamespace(print=quiet), session)
+    if not isinstance(text, str):
+        return text
+    words = re.findall(r"[a-z]+", text.lower())
+    names = [w for w in words if w in ("jogas", "travis", "service", "jervis")
+             or difflib.SequenceMatcher(None, w, "jarvis").ratio() >= 0.7]
+    rest = [w for w in words if w not in names]
+    if {chr(98)+chr(121)+chr(101), chr(103)+chr(111)+chr(111)+chr(100)+chr(98)+chr(121)+chr(101)} & set(words) or names and ({"bye", "goodbye", "sleep"} & set(rest)):
+        read_voice_input.awake = False
+        console.print("[dim]Asleep.[/dim]")
+        return None
+    if not awake:
+        if not (names and {"hello", "hi", "hey", "wake"} & set(rest)):
+            console.print('(asleep) heard: ' + text, markup=False)
+            return None
+        read_voice_input.awake = True
+        if set(rest) <= {"hello", "hi", "hey", "wake", "up"}:
+            console.print("Yes, sir?")
+            speak("Yes, sir?", console, session)
+            return None
+        return text
+    if " ".join(rest) in ("", "you", "stop", "wait", "thank you", "thanks for watching"):
+        return None
+    return text
 
 
 def record_voice(
@@ -370,7 +400,11 @@ def _play_pipelined(
                 )
                 return
             if result.audio:
+                from openjarvis.speech.voice_io import BARGE_IN
+
                 play_wav(result.audio, sample_rate=result.sample_rate)
+                if BARGE_IN.is_set():
+                    return
             if remaining:
                 while True:
                     try:
@@ -396,3 +430,24 @@ def _play_pipelined(
 
 
 __all__ = ["VOICE_EXIT", "VoiceSession", "read_voice_input", "record_voice", "speak"]
+
+
+# jarvis skills
+_read_voice = read_voice_input
+
+
+def read_voice_input(console, session):
+    from openjarvis.cli.jarvis_skills import handle
+
+    text = _read_voice(console, session)
+    if not isinstance(text, str):
+        return text
+    try:
+        reply = handle(text)
+    except Exception as exc:
+        reply = f"That command failed: {exc}"
+    if reply is None:
+        return text
+    console.print(reply, markup=False)
+    speak(reply, console, session)
+    return None
